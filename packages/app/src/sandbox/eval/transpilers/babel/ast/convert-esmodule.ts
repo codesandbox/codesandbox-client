@@ -558,7 +558,9 @@ export function convertEsModule(ast: ESTreeAST): void {
     Object.keys(trackedExports).length > 0
   ) {
     // Convert all the object shorthands to not shorthands, needed later when we rename variables so we
-    // don't change to the key literals
+    // don't change to the key literals. Also record non-computed class field keys so escope (ES6)
+    // does not rewrite them as references to imported bindings.
+    const nonComputedClassFieldKeys = new Set<any>();
     walk(program, {
       enter(node, parent, prop, index) {
         if (node.type === n.Property) {
@@ -572,6 +574,13 @@ export function convertEsModule(ast: ESTreeAST): void {
             };
             property.shorthand = false;
           }
+        } else if (
+          (node.type === 'PropertyDefinition' || node.type === 'ClassProperty') &&
+          !(node as any).computed &&
+          (node as any).key &&
+          (node as any).key.type === n.Identifier
+        ) {
+          nonComputedClassFieldKeys.add((node as any).key);
         }
       },
     });
@@ -582,6 +591,9 @@ export function convertEsModule(ast: ESTreeAST): void {
     scopeManager.acquire(program);
     scopeManager.scopes.forEach(scope => {
       scope.references.forEach(ref => {
+        if (nonComputedClassFieldKeys.has(ref.identifier)) {
+          return;
+        }
         // If the variable cannot be resolved, it must be the var that we had
         // just changed.
         if (
